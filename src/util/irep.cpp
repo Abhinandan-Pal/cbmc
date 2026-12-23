@@ -300,6 +300,15 @@ bool irept::ordering(const irept &other) const
 /// comments are ignored
 int irept::compare(const irept &i) const
 {
+#ifdef SHARING
+  // As in operator==: a node equals itself. Without this, comparing two
+  // ireps that share a subtree walks that subtree once for each path to each
+  // of its nodes, which for a subtree that shares nodes within itself is
+  // exponential in its depth.
+  if(data == i.data)
+    return 0;
+#endif
+
   int r;
 
   r=id().compare(i.id());

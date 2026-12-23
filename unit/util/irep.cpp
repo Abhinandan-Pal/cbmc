@@ -10,6 +10,7 @@
 
 #include <testing-utils/use_catch.h>
 
+#include <map>
 #include <type_traits>
 
 // std::vector (and other containers) only move their elements when
@@ -318,6 +319,29 @@ SCENARIO("irept_memory", "[core][utils][irept]")
       REQUIRE(!irep1.full_eq(irep2));
     }
   }
+}
+
+TEST_CASE("irept::compare of ireps that share nodes", "[core][utils][irept]")
+{
+  // e_{k+1} = plus(e_k, e_k) has k + 2 distinct nodes, but 2^(k+2) - 1 nodes
+  // as a tree. Comparing it must not walk the tree.
+  irept e{"x"};
+  for(int k = 0; k < 64; ++k)
+    e = irept{"plus", {}, {e, e}};
+
+  const irept copy = e;
+  REQUIRE(e.compare(copy) == 0);
+  REQUIRE(!(e < copy));
+
+  // The shared operand is compared first, then the operands that differ.
+  const irept a{"plus", {}, {e, irept{"a"}}};
+  const irept b{"plus", {}, {e, irept{"b"}}};
+  REQUIRE(a.compare(b) < 0);
+  REQUIRE(b.compare(a) > 0);
+
+  std::map<irept, int> map{{a, 1}, {b, 2}};
+  REQUIRE(map.at(a) == 1);
+  REQUIRE(map.at(b) == 2);
 }
 
 // This test is expected to fail so that we can test the error printing of the
