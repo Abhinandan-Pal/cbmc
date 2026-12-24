@@ -5610,6 +5610,45 @@ void smt2_convt::unflatten(
   }
 }
 
+/// Whether \p expr refers to the symbol \p identifier, like
+/// has_symbol_expr(expr, identifier, true), but visiting each shared node
+/// once rather than once per path to it.
+static bool refers_to_symbol(const exprt &expr, const irep_idt &identifier)
+{
+  std::unordered_set<const void *> seen{&expr.read()}, seen_types;
+  std::vector<const exprt *> todo{&expr};
+  while(!todo.empty())
+  {
+    const exprt &e = *todo.back();
+    todo.pop_back();
+    if(e.id() == ID_symbol && to_symbol_expr(e).identifier() == identifier)
+      return true;
+    // the type and the annotations that has_symbol_expr also searches
+    const irept &sizeof_type = e.find(ID_C_c_sizeof_type);
+    const irept &va_arg_type = e.find(ID_C_va_arg_type);
+    if(sizeof_type.is_not_nil() || va_arg_type.is_not_nil())
+    {
+      exprt probe{ID_nil, e.type()};
+      probe.add(ID_C_c_sizeof_type) = sizeof_type;
+      probe.add(ID_C_va_arg_type) = va_arg_type;
+      if(has_symbol_expr(probe, identifier, true))
+        return true;
+    }
+    else if(
+      seen_types.insert(&e.type().read()).second &&
+      has_symbol_expr(exprt{ID_nil, e.type()}, identifier, true))
+    {
+      return true;
+    }
+    for(const auto &op : e.operands())
+    {
+      if(seen.insert(&op.read()).second)
+        todo.push_back(&op);
+    }
+  }
+  return false;
+}
+
 void smt2_convt::set_to(const exprt &expr, bool value)
 {
   PRECONDITION(expr.is_boolean());
@@ -5660,7 +5699,7 @@ void smt2_convt::set_to(const exprt &expr, bool value)
       if(
         identifier_map.find(identifier) == identifier_map.end() &&
         equal_expr.lhs() != equal_expr.rhs() &&
-        !has_symbol_expr(equal_expr.rhs(), identifier, true))
+        !refers_to_symbol(equal_expr.rhs(), identifier))
       {
         auto id_entry = identifier_map.insert(
           {identifier, identifiert{equal_expr.lhs().type(), false}});
