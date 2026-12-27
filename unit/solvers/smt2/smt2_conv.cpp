@@ -25,6 +25,7 @@
 
 #include <functional>
 #include <map>
+#include <set>
 
 TEST_CASE(
   "smt2_convt::convert_identifier character escaping.",
@@ -1014,4 +1015,52 @@ TEST_CASE(
   REQUIRE(count_occurrences(text, "(declare-fun share.0 ") == 1);
   REQUIRE(count_occurrences(text, "(define-fun share.0 ") == 0);
   REQUIRE(count_occurrences(text, "(define-fun share.1 ") == 1);
+}
+
+/// Subclass exposing the hash of the subterms in the maps of
+/// \ref smt2_convt::share_subterms.
+class subterm_hash_smt2_convt : public smt2_convt
+{
+public:
+  using smt2_convt::smt2_convt;
+
+  std::size_t subterm_hash(const exprt &expr)
+  {
+    return subterm_hasht{subterm_hashes}(expr);
+  }
+};
+
+TEST_CASE(
+  "smt2_convt::share_subterms hashes subterms that irep_hash does not tell "
+  "apart",
+  "[core][solvers][smt2]")
+{
+  symbol_tablet symbol_table;
+  namespacet ns{symbol_table};
+  std::ostringstream out;
+  subterm_hash_smt2_convt conv{
+    ns, "test", "", "QF_BV", smt2_convt::solvert::GENERIC, out};
+
+  // !a[k] && !k[0] for the constants k. The constant occurs on two paths
+  // that irep_hash rotates by the same amount, so that its hash cancels out:
+  // irep_hash gives all of these terms the same hash.
+  const unsignedbv_typet u8{8};
+  const array_typet array_type{bool_typet{}, from_integer(16, u8)};
+  const symbol_exprt a{"a", array_type};
+  const auto term = [&a, &u8](int k)
+  {
+    const auto c = from_integer(k, u8);
+    return and_exprt{
+      not_exprt{index_exprt{a, c}}, not_exprt{extractbit_exprt{c, 0}}};
+  };
+
+  std::set<std::size_t> hashes;
+  for(int k = 0; k < 16; ++k)
+    hashes.insert(conv.subterm_hash(term(k)));
+  REQUIRE(hashes.size() == 16);
+
+  // equal terms that are distinct nodes have the same hash
+  const exprt t1 = term(3), t2 = term(3);
+  REQUIRE(&t1.read() != &t2.read());
+  REQUIRE(conv.subterm_hash(t1) == conv.subterm_hash(t2));
 }

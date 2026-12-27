@@ -26,6 +26,7 @@ Author: Daniel Kroening, kroening@kroening.com
 #include <util/format_expr.h>
 #include <util/ieee_float.h>
 #include <util/invariant.h>
+#include <util/irep_hash.h>
 #include <util/mathematical_expr.h>
 #include <util/namespace.h>
 #include <util/pointer_offset_size.h>
@@ -1319,6 +1320,65 @@ void smt2_convt::define_shared_subterm(const exprt &expr)
   shared_names.emplace(expr, identifier);
 }
 
+/// The finalisation step of MurmurHash3, which makes every bit of the result
+/// depend on every bit of \p h.
+static std::size_t mix_hash(std::size_t h)
+{
+  uint64_t x = h;
+  x ^= x >> 33;
+  x *= 0xff51afd7ed558ccdULL;
+  x ^= x >> 33;
+  x *= 0xc4ceb9fe1a85ec53ULL;
+  x ^= x >> 33;
+  return static_cast<std::size_t>(x);
+}
+
+std::size_t smt2_convt::subterm_hasht::operator()(const exprt &root) const
+{
+  const auto found = hashes->find(&root.read());
+  if(found != hashes->end())
+    return found->second.second;
+
+  // Post-order over the nodes that have no hash yet: a node, and whether
+  // its operands have been visited. Each node is hashed once.
+  std::vector<std::pair<const exprt *, bool>> stack{{&root, false}};
+  while(!stack.empty())
+  {
+    const auto [expr, operands_done] = stack.back();
+    stack.pop_back();
+    if(hashes->find(&expr->read()) != hashes->end())
+      continue;
+    if(!operands_done)
+    {
+      stack.push_back({expr, true});
+      for(const auto &op : expr->operands())
+      {
+        if(hashes->find(&op.read()) == hashes->end())
+          stack.push_back({&op, false});
+      }
+    }
+    else
+    {
+      // The node without its operands, as irept::hash hashes it: the id
+      // and the named subterms that are not comments, e.g., the type.
+      std::size_t h = hash_string(expr->id());
+      for(const auto &[name, sub] : expr->get_named_sub())
+      {
+        if(!irept::is_comment(name))
+        {
+          h = hash_combine(h, hash_string(name));
+          h = hash_combine(h, sub.hash());
+        }
+      }
+      for(const auto &op : expr->operands())
+        h = hash_combine(h, mix_hash(hashes->at(&op.read()).second));
+      hashes->emplace(&expr->read(), std::make_pair(*expr, h));
+    }
+  }
+
+  return hashes->at(&root.read()).second;
+}
+
 /// If \ref share_subterms is set, give names to subterms of \p root, and
 /// print their definitions. Must be called at the top level, before the
 /// command that prints \p root.
@@ -1346,7 +1406,8 @@ void smt2_convt::define_shared_subterms(const exprt &root)
   // without a name. Equal subterms are one entry, also when they are
   // different nodes, in post-order.
   std::vector<nodet> nodes;
-  std::unordered_map<exprt, std::size_t, irep_hash> index;
+  std::unordered_map<exprt, std::size_t, subterm_hasht> index{
+    0, subterm_hasht{subterm_hashes}};
   const auto printed_in_full = [this](const exprt &expr)
   {
     return !expr.operands().empty() && !is_binder(expr) &&

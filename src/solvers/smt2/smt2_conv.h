@@ -172,10 +172,42 @@ protected:
   void convert_expr_node(const exprt &);
   void convert_type(const typet &);
 
+  /// The hashes that \ref subterm_hasht has computed, by the address of the
+  /// node. Each entry holds a copy of the expression, which keeps the node
+  /// alive, so that its address is not reused for another expression.
+  using subterm_hashest =
+    std::unordered_map<const void *, std::pair<exprt, std::size_t>>;
+  subterm_hashest subterm_hashes;
+
+  /// The hash of the subterms in the maps of \ref share_subterms.
+  /// irep_hash combines the hashes of the operands by rotating and xoring
+  /// them, so that the hashes of a subterm that occurs twice, at depths
+  /// that rotate it equally, cancel out. For example, !a[k] && !k[0] has the
+  /// same hash for every constant k, and the maps would compare each such
+  /// subterm with all the others. This hash mixes the hash of each operand
+  /// non-linearly before it is combined. It is computed once per node, and
+  /// is equal for equal expressions, as irep_hash is.
+  class subterm_hasht
+  {
+  public:
+    explicit subterm_hasht(subterm_hashest &_hashes) : hashes(&_hashes)
+    {
+    }
+
+    std::size_t operator()(const exprt &) const;
+
+  private:
+    subterm_hashest *hashes;
+  };
+
   /// The names that \ref share_subterms gives to subterms.
-  std::unordered_map<exprt, irep_idt, irep_hash> shared_names;
+  std::unordered_map<exprt, irep_idt, subterm_hasht> shared_names{
+    0,
+    subterm_hasht{subterm_hashes}};
   /// The subterms of shareable sort that commands have printed so far.
-  std::unordered_set<exprt, irep_hash> printed_subterms;
+  std::unordered_set<exprt, subterm_hasht> printed_subterms{
+    0,
+    subterm_hasht{subterm_hashes}};
   /// The number of the next name that \ref share_subterms gives.
   std::size_t next_shared_name = 0;
   /// The number of binders that the term being printed is under.
