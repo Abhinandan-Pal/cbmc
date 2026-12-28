@@ -6687,10 +6687,22 @@ bool smt2_convt::use_array_theory(const exprt &expr)
   const typet &type = expr.type();
   PRECONDITION(type.id()==ID_array);
 
-  // arrays inside structs get flattened, unless we have datatypes
+  if(expr.id() != ID_with && expr.id() != ID_if)
+  {
+    // arrays inside structs get flattened, unless we have datatypes
+    return use_datatypes || expr.id() != ID_member;
+  }
+
+  const void *key = &expr.read();
+  auto found = use_array_theory_cache.find(key);
+  if(found != use_array_theory_cache.end())
+    return found->second.second;
+
+  bool result;
+
   if(expr.id() == ID_with)
-    return use_array_theory(to_with_expr(expr).old());
-  else if(expr.id() == ID_if)
+    result = use_array_theory(to_with_expr(expr).old());
+  else
   {
     // For an array-typed if-then-else, the SMT sort produced by
     // convert_expr (see the ID_if branch above) is determined by the
@@ -6717,11 +6729,12 @@ bool smt2_convt::use_array_theory(const exprt &expr)
     // logic of convert_expr; the present clause makes use_array_theory
     // consistent with that conversion in all four combinations.
     const if_exprt &if_expr = to_if_expr(expr);
-    return use_array_theory(if_expr.true_case()) ||
-           use_array_theory(if_expr.false_case());
+    result = use_array_theory(if_expr.true_case()) ||
+             use_array_theory(if_expr.false_case());
   }
-  else
-    return use_datatypes || expr.id() != ID_member;
+
+  use_array_theory_cache.emplace(key, std::make_pair(expr, result));
+  return result;
 }
 
 void smt2_convt::convert_type(const typet &type)

@@ -135,6 +135,15 @@ protected:
 
   // tweaks for arrays
   bool use_array_theory(const exprt &);
+  /// The results of \ref use_array_theory for with- and if-expressions,
+  /// whose results depend on their operands, keyed by the address of the
+  /// node. Without them, a chain of N with-expressions, e.g., the stores
+  /// into an array, is walked once for each of them, in N^2/2 steps, and a
+  /// DAG of if-expressions as a tree. Each entry holds a copy of the
+  /// expression, which keeps the node alive, so that its address is not
+  /// reused for another expression.
+  std::unordered_map<const void *, std::pair<exprt, bool>>
+    use_array_theory_cache;
   void flatten_array(const exprt &);
 
   // specific expressions go here

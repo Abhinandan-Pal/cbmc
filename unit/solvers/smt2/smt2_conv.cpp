@@ -1064,3 +1064,64 @@ TEST_CASE(
   REQUIRE(&t1.read() != &t2.read());
   REQUIRE(conv.subterm_hash(t1) == conv.subterm_hash(t2));
 }
+
+/// Subclass exposing \ref smt2_convt::use_array_theory.
+class use_array_theory_smt2_convt : public smt2_convt
+{
+public:
+  using smt2_convt::smt2_convt;
+  using smt2_convt::use_array_theory;
+};
+
+TEST_CASE(
+  "smt2_convt::use_array_theory on chains of with-expressions and DAGs of "
+  "if-expressions",
+  "[core][solvers][smt2]")
+{
+  symbol_tablet symbol_table;
+  namespacet ns{symbol_table};
+  std::ostringstream out;
+  use_array_theory_smt2_convt conv{
+    ns, "test", "", "QF_AUFBV", smt2_convt::solvert::GENERIC, out};
+
+  const unsignedbv_typet u8{8};
+  const array_typet array_type{u8, from_integer(16, u8)};
+  const symbol_exprt a{"a", array_type};
+
+  // an array that is the member of a struct is flattened, as GENERIC has
+  // no datatypes
+  const struct_typet struct_type{{struct_typet::componentt{"m", array_type}}};
+  const member_exprt m{symbol_exprt{"s", struct_type}, "m", array_type};
+
+  SECTION("a chain of stores into an array")
+  {
+    exprt chain = a;
+    for(int k = 0; k < 10000; ++k)
+      chain = with_exprt{chain, from_integer(k % 16, u8), from_integer(k, u8)};
+    REQUIRE(conv.use_array_theory(chain));
+    REQUIRE(conv.use_array_theory(to_with_expr(chain).old()));
+  }
+
+  SECTION("a chain of stores into a member of a struct")
+  {
+    exprt chain = m;
+    for(int k = 0; k < 10000; ++k)
+      chain = with_exprt{chain, from_integer(k % 16, u8), from_integer(k, u8)};
+    REQUIRE_FALSE(conv.use_array_theory(chain));
+  }
+
+  SECTION("a DAG of if-expressions")
+  {
+    // Each if-expression has the previous one as both branches. As a tree,
+    // the expression has 2^64 leaves, and each branch is asked for, since
+    // neither uses array theory.
+    exprt dag = m;
+    for(int k = 0; k < 64; ++k)
+      dag =
+        if_exprt{symbol_exprt{"c" + std::to_string(k), bool_typet{}}, dag, dag};
+    REQUIRE_FALSE(conv.use_array_theory(dag));
+
+    const if_exprt with_array{symbol_exprt{"d", bool_typet{}}, dag, a};
+    REQUIRE(conv.use_array_theory(with_array));
+  }
+}
