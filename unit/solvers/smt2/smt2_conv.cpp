@@ -1125,3 +1125,45 @@ TEST_CASE(
     REQUIRE(conv.use_array_theory(with_array));
   }
 }
+
+TEST_CASE(
+  "smt2_convt stores a Boolean into an array of Booleans as an element of "
+  "that array",
+  "[core][solvers][smt2]")
+{
+  symbol_tablet symbol_table;
+  namespacet ns{symbol_table};
+
+  const unsignedbv_typet u8{8};
+  array_typet array_type{bool_typet{}, from_integer(4, u8)};
+  array_type.index_type_nonconst() = u8;
+  const symbol_exprt a{"a", array_type};
+  const symbol_exprt a2{"a2", array_type};
+  const symbol_exprt b{"b", bool_typet{}};
+  const equal_exprt equal{a2, with_exprt{a, from_integer(1, u8), b}};
+
+  SECTION("elements that are bit vectors of width one")
+  {
+    std::ostringstream out;
+    smt2_convt conv{
+      ns, "test", "", "QF_AUFBV", smt2_convt::solvert::GENERIC, out};
+    conv.set_to(equal, true);
+    REQUIRE(
+      count_occurrences(
+        out.str(), "(declare-fun a () (Array (_ BitVec 8) (_ BitVec 1)))") ==
+      1);
+    REQUIRE(
+      count_occurrences(out.str(), "(store a (_ bv1 8) (ite b #b1 #b0))") == 1);
+  }
+
+  SECTION("elements that are Booleans")
+  {
+    std::ostringstream out;
+    smt2_convt conv{ns, "test", "", "QF_AUFBV", smt2_convt::solvert::CVC5, out};
+    conv.set_to(equal, true);
+    REQUIRE(
+      count_occurrences(
+        out.str(), "(declare-fun a () (Array (_ BitVec 8) Bool))") == 1);
+    REQUIRE(count_occurrences(out.str(), "(store a (_ bv1 8) b)") == 1);
+  }
+}
